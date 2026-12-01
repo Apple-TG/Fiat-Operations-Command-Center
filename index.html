@@ -2996,6 +2996,40 @@ function assignSids(rows){
  });
 }
 const sidOf=r=>r.demo?'demo':(r.sid||`${r.kind}|r${r.row}|${String(r.merchant).toLowerCase()}`);
+// 表格上方删除／插入行后，行号会整批位移：同步时按内容把旧纪录（已生成／已复制）接回同一笔（2026-12-02）
+function relinkSids(oldRows,newRows){
+ if(!T.recs)return 0;
+ const nA=v=>String(num(v)),m=r=>String(r.merchant).toLowerCase();
+ const full=r=>[r.kind,m(r),r.currency,nA(r.amountText),r.date].join('|'),loose=r=>[r.kind,m(r),r.currency,r.date].join('|');
+ const claimed=new Set(),moves=new Map();
+ const pick=(cands,row,maxD)=>{let best=null,bd=1e9;cands.forEach(n=>{if(claimed.has(n))return;const d=Math.abs(n.row-row);if(d<bd&&d<=maxD){bd=d;best=n}});return best};
+ const byFull=new Map(),byLoose=new Map();newRows.forEach(n=>{(byFull.get(full(n))||byFull.set(full(n),[]).get(full(n))).push(n);(byLoose.get(loose(n))||byLoose.set(loose(n),[]).get(loose(n))).push(n)});
+ const tracked=(oldRows||[]).filter(o=>T.recs[o.sid]&&T.recs[o.sid].gens.length);
+ // 1. 内容完全相同（商户＋币种＋金额＋日期）→ 最近的一行
+ tracked.forEach(o=>{const n=pick(byFull.get(full(o))||[],o.row,400);if(n){claimed.add(n);moves.set(o.sid,n.sid)}});
+ // 2. 金额改过：同商户＋币种＋日期，10 行内 → 接回后会显示「资料已变更」
+ tracked.forEach(o=>{if(moves.has(o.sid))return;const n=pick(byLoose.get(loose(o))||[],o.row,10);if(n){claimed.add(n);moves.set(o.sid,n.sid)}});
+ // 3. 之前已经脱钩的纪录：用生成当时的快照（商户＋币种＋金额）找 40 行内
+ const oldSids=new Set((oldRows||[]).map(o=>o.sid));
+ Object.entries(T.recs).forEach(([sid,rec])=>{
+  if(oldSids.has(sid)||!rec.gens.length||newRows.some(n=>n.sid===sid))return;
+  const [kind,rr,mer]=sid.split('|'),row=Number(String(rr).slice(1)),snap=rec.gens[rec.gens.length-1].snap||{};
+  if(!Number.isFinite(row)||!mer)return;
+  const n=pick(newRows.filter(x=>x.kind===kind&&m(x)===mer&&x.currency===snap.currency&&nA(x.amountText)===nA(snap.amountText)&&!T.recs[x.sid]),row,40);
+  if(n){claimed.add(n);moves.set(sid,n.sid)}
+ });
+ let moved=0;const targets=new Set(moves.values()),recs={},rs={};
+ Object.entries(T.recs).forEach(([sid,rec])=>{
+  if(moves.has(sid)){recs[moves.get(sid)]=rec;if(moves.get(sid)!==sid)moved++}
+  else if(targets.has(sid)){if(rec.gens.length)recs[sid+'|gone'+Date.now()]=rec} // 原本这行的纪录已被别笔占用：保留历史，不再对应
+  else recs[sid]=rec;
+ });
+ T.recs=recs;
+ Object.keys(RS).forEach(k=>{if(moves.has(k))rs[moves.get(k)]=RS[k];else if(!targets.has(k))rs[k]=RS[k]});Object.keys(RS).forEach(k=>delete RS[k]);Object.assign(RS,rs);
+ [...EXPANDED].forEach(k=>{if(moves.has(k)){EXPANDED.delete(k);EXPANDED.add(moves.get(k))}});
+ if(FOCUS&&moves.has(FOCUS))FOCUS=moves.get(FOCUS);
+ return moved;
+}
 T.recs=T.recs||{};T.genErrors=Array.isArray(T.genErrors)?T.genErrors:[];
 const recOf=sid=>T.recs[sid]||(T.recs[sid]={gens:[],copiedAt:0,stale:null});
 
@@ -3107,6 +3141,8 @@ function renderStatus(){
 // 处理优先顺序：资料变更 → 资料不完整 → 待生成 → 已生成未复制 → 已复制等后台 → 已完成（2026-11-17）
 const PRIO={changed:0,bad:1,todo:2,gen:3,copied:4,done:5};
 const EXPANDED=new Set();let SHOW_DONE=false;
+// 点击生成／复制后，该行状态改变也不移动位置；只有换筛选条件或手动同步时才重新排序（2026-12-02）
+let ORDER=[],ORDER_KEY='',RESORT=false,FRESHING=false;
 function renderList(){
  const BI=backendIndex();
  SCOPE=scopeRows();
@@ -3124,6 +3160,9 @@ function renderList(){
  const doneHidden=0;
  if(doneHidden)list=list.filter(([,s])=>s!=='done');
  list.sort((a,b)=>PRIO[a[1]]-PRIO[b[1]]||(Number(a[0].row)||0)-(Number(b[0].row)||0));
+ {const key=[$('sheetDate').value,$('sheetCal').value,$('sheetCalTo').value,$('sheetDir').value,$('sheetSearch').value,STATUS_FILTER,$('sheetUndone').checked,SHOW_DONE].join('|');
+  if(!RESORT&&key===ORDER_KEY&&ORDER.length){const pos=new Map(ORDER.map((sid,i)=>[sid,i]));list=list.map((x,i)=>[x,pos.has(sidOf(x[0]))?pos.get(sidOf(x[0])):1e6+i]).sort((a,b)=>a[1]-b[1]).map(x=>x[0])}
+  ORDER=list.map(([r])=>sidOf(r));ORDER_KEY=key;RESORT=false}
  VISIBLE=list.map(([r])=>r);
  $('sheetCount').innerHTML=T.sheet?`显示 ${VISIBLE.length} 行${false?`　<button class="fee-ref" data-act="showdone" style="display:inline">＋显示已完成 ${doneHidden} 笔</button>`:SHOW_DONE&&!STATUS_FILTER?`　<button class="fee-ref" data-act="showdone" style="display:inline">收起已完成</button>`:''}`:'';
  {const tt=[BI.prAt&&'Payout Record',BI.acAt&&'Auto Charge'].filter(Boolean);$('sheetBackendAt').textContent=BI.prAt||BI.acAt?`后台同步 ${tm(Math.max(BI.prAt,BI.acAt))}（${tt.join('、')}）`:'后台未同步'}
@@ -3485,6 +3524,9 @@ function applySheet(p){
   try{const r=parseTab(k,t.csv);assignSids(r.rows);tabs[k]={ok:true,gid:t.gid,headerAddr:r.headerAddr,rows:r.rows,ercOld:r.ercOld||[],total:r.total};n+=r.rows.length}
   catch(e){tabs[k]={ok:false,error:e.message,rows:[]};log(`${name} 解析失败：${e.message}`,'error')}
  });
+ const oldRows=allRows(),newRows=[...(tabs.out.rows||[]),...(tabs.in.rows||[])];
+ const relinked=relinkSids(oldRows,newRows);if(relinked)log(`表格行号有位移，已把 ${relinked} 笔纪录接回原本那笔`);
+ if(!FRESHING)RESORT=true;
  T.sheet={syncedAt:p.syncedAt,tabs};
  updateErc();const newStale=detectChanges();saveT();
  log(`同步出入金表：出金 ${tabs.out.ok?tabs.out.rows.length+' 行':'失败'}，入金 ${tabs.in.ok?tabs.in.rows.length+' 行':'失败'}`,tabs.out.ok&&tabs.in.ok?'info':'error');
@@ -3638,8 +3680,13 @@ async function freshRow(r){
  if(r.demo)return r;
  const sid=sidOf(r),before=rowSig(r);
  toast('读取出入金表最新资料…');
- try{await freshSheet()}catch(e){toast('⚠ '+e.message+'，为避免用到旧资料，这次不生成'+(extReady()?'':'。请从「↗ 出入金表」开启表格并点一次书签'));return null}
- const now=findBySid(sid);
+ try{FRESHING=true;await freshSheet()}catch(e){FRESHING=false;toast('⚠ '+e.message+'，为避免用到旧资料，这次不生成'+(extReady()?'':'。请从「↗ 出入金表」开启表格并点一次书签'));return null}
+ FRESHING=false;
+ let now=findBySid(sid);
+ if(!now){ // 行号位移：找同商户＋币种＋金额＋日期、最近的一行
+  const k=x=>[x.kind,String(x.merchant).toLowerCase(),x.currency,num(x.amountText),x.date].join('|');
+  now=allRows().filter(x=>k(x)===k(r)).sort((a,b)=>Math.abs(a.row-r.row)-Math.abs(b.row-r.row))[0]||null;
+ }
  if(!now){toast(`⚠ 表格上已找不到 ${r.merchant}（第 ${r.row} 行），请确认`);renderList();return null}
  if(rowSig(now)!==before)toast(`此行刚更新过，已用最新资料（${now.merchant} 第 ${now.row} 行）`);
  return now;
