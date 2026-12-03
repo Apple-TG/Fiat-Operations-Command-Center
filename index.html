@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Fiat Operations</title>
+<title>Fiat 值岗台</title>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.css">
 <script src="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.js"></script>
@@ -141,14 +141,15 @@ details.fallback summary{cursor:pointer;color:var(--muted);font-size:13px}
 <body>
 <div class="app">
 <aside class="sidebar">
-<div class="brand"><div class="logo">FO</div><div><h1>Fiat Operations AI</h1></div></div>
+<div class="brand"><div class="logo">FO</div><div><h1>Fiat 值岗台</h1></div></div>
 <button class="nav-btn active" data-page="home">⌂　首頁總覽</button>
-<button class="nav-btn" data-page="daily" style="display:none">⚑　每日問題</button>
+<button class="nav-btn" hidden data-page="daily" style="display:none">⚑　每日問題</button>
 
-<button class="nav-btn" data-page="uploads">⇧　上傳資料</button>
+<button class="nav-btn" hidden data-page="uploads">⇧　上傳資料</button>
 <button class="nav-btn" data-page="settlement">$　結算話術</button>
+<button class="nav-btn" data-page="shift">✓　今日收尾</button>
 <button class="nav-btn" data-page="flow">⇄　出入金</button>
-<button class="nav-btn" data-page="payout-record">▣　Payout Record</button>
+<button class="nav-btn" hidden data-page="payout-record">▣　Payout Record</button>
 </aside>
 
 <main class="main">
@@ -214,6 +215,25 @@ details.fallback summary{cursor:pointer;color:var(--muted);font-size:13px}
 <div class="upload-sec" id="sec-payout"><div class="topbar"><div><h2>代付通道</h2><p>來源：後台 Payment Manage › Withdraw，書籤同步時自動更新。上傳 PaymentManageList 為備用，下次同步會被後台資料取代。</p></div></div><div class="card" style="margin-bottom:16px"><div class="hint" id="payoutSource"></div></div><div class="card upload-box"><input type="file" id="payoutFile" accept=".xlsx,.xls,.csv"><div class="actions"><button class="btn primary" onclick="loadChannels('payout')">解析並保存</button><button class="btn" onclick="clearUploadData('payout')">清空</button></div><div id="payoutResult"></div></div></div>
 <div class="upload-sec" id="sec-payin"><div class="topbar"><div><h2>代收通道</h2><p>來源：後台 Payment Manage › Deposit，書籤同步時自動更新。上傳 PaymentManageList 為備用，下次同步會被後台資料取代。</p></div></div><div class="card" style="margin-bottom:16px"><div class="hint" id="payinSource"></div></div><div class="card upload-box"><input type="file" id="payinFile" accept=".xlsx,.xls,.csv"><div class="actions"><button class="btn primary" onclick="loadChannels('payin')">解析並保存</button><button class="btn" onclick="clearUploadData('payin')">清空</button></div><div id="payinResult"></div></div></div>
 </section>
+<section class="page" id="page-shift">
+<div class="topbar"><div><h2>今日收尾</h2><p class="hint">值岗人员今天的出入U 行，后台登记到哪一步。写入后台由 Claude（u-close）做，这页只看、不写。</p></div>
+ <div class="actions"><button class="btn primary" data-resync="all">⟳ 全部同步</button></div></div>
+<div class="card" style="margin-bottom:16px">
+ <div class="section-title"><h3>今天值岗</h3></div>
+ <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
+  <div class="field" style="margin:0"><label>专员（和表格「专员」栏同一个写法）</label><input id="shiftMe" type="text" placeholder="例如 Apple" style="width:180px"></div>
+  <span class="hint" id="shiftDate"></span>
+ </div>
+ <div class="section-title" style="margin-top:14px"><h3 style="font-size:14px">给 Claude 的指令 <span class="pr-muted" style="font-weight:400">（按一下复制，贴到 Claude Code）</span></h3></div>
+ <div class="actions" id="shiftCmds" style="flex-wrap:wrap"></div>
+</div>
+<div class="card" style="margin-bottom:16px"><div class="section-title"><h3>我的今天</h3><span class="hint" id="shiftSrc"></span></div><div id="shiftSum"></div><div id="shiftBody"></div></div>
+<div class="card" style="margin-bottom:16px"><div class="section-title"><h3>其他人今天</h3></div><div id="shiftOthers"></div></div>
+<div class="card"><div class="section-title"><h3>交接</h3></div>
+ <p class="hint" style="margin:0 0 10px">「已复制」标记只存在自己的浏览器。中途换班：交班的人按「汇出」，把档案给接班的人「汇入」。</p>
+ <div class="actions"><button class="btn" id="shiftExport">汇出交接档</button><button class="btn" id="shiftImport">汇入交接档</button></div></div>
+</section>
+
 <section class="page" id="page-flow">
 <div class="topbar"><div><h2>出入金</h2><p class="hint" id="sheetStatus"></p></div><div class="actions"><a class="btn primary" id="sheetBookmarklet" href="#" onclick="event.preventDefault();window.fopsSyncBtn?.('sheet',this)">⇪ 同步</a><button class="btn" onclick="const b=document.getElementById('flowSettings');b.hidden=!b.hidden">⚙ 设定</button></div></div>
   <div class="card" id="flowSettings" style="margin-bottom:16px" hidden><div class="section-title"><h3>设定</h3></div>
@@ -3760,12 +3780,49 @@ function syncRangeUI(){const f=$('sheetCal').value,t=$('sheetCalTo').value||f,s=
 })();
 $('sheetSearch').addEventListener('input',renderList);
 $('sheetUndone').addEventListener('change',renderList);
-window.renderFlowList=()=>{try{renderList()}catch(e){}};
+window.renderFlowList=()=>{try{renderList()}catch(e){};try{renderShift()}catch(e){}};
 window.addEventListener('storage',e=>{if(e.key==='fiat_ops_pr_synced'||e.key==='fiat_ops_ac_synced')renderList()});
 $('sheetDir').addEventListener('change',renderList);
 $('sheetToday').onclick=()=>{$('sheetDate').value=todayMD();renderList()};
 
-function renderAllTpl(){renderStatus();renderList();renderErc();renderSyncBar();renderLogs()}
+// ---------- 今日收尾（团队版）：只读，按表格「专员」＋今天日期，对照后台同步资料 ----------
+function shiftMe(){try{return localStorage.getItem('fiat_team_me')||''}catch(e){return ''}}
+function renderShift(){
+ const body=$('shiftBody');if(!body)return;
+ const L=s=>String(s||'').trim().toLowerCase();
+ const me=shiftMe(),today=todayMD(),BI=backendIndex();
+ const inp=$('shiftMe');if(inp&&document.activeElement!==inp)inp.value=me;
+ $('shiftDate').textContent='今天 '+today;
+ const cmds=[[`今天 ${me||'<专员>'} A班`,'早上登记值岗'],['出U','出U 收尾'],['充U','充U 收尾（2FA 自己输入）'],['回报财务','现金财务草稿']];
+ $('shiftCmds').innerHTML=cmds.map(([c,t])=>`<button class="btn" data-shift-cmd="${esc(c)}" title="${esc(t)}">${esc(c)}</button>`).join('');
+ const rows=allRows().filter(r=>r.date===today);
+ const mine=me?rows.filter(r=>L(r.owner)===L(me)):[];
+ $('shiftSrc').textContent=(T.sheet?.syncedAt?'表格 '+tm(T.sheet.syncedAt):'表格未同步')+' · '+(BI.prAt||BI.acAt?'后台 '+tm(Math.max(BI.prAt||0,BI.acAt||0)):'后台未同步');
+ if(!me){$('shiftSum').innerHTML='';body.innerHTML='<div class="hint">先在上面填专员名字。</div>'}
+ else if(!T.sheet){$('shiftSum').innerHTML='';body.innerHTML='<div class="hint">还没有表格资料，按「⟳ 全部同步」。</div>'}
+ else if(!mine.length){$('shiftSum').innerHTML='';body.innerHTML=`<div class="hint">表格今天（${esc(today)}）没有专员「${esc(me)}」的行。</div>`}
+ else{
+  const cls={done:'b-green',todo:'b-orange',miss:'b-red',none:'b-gray'};
+  const items=mine.map(r=>{const p=progress(r,BI);return {r,p,grp:p.done?'done':!p.hash?'wait':p.back==='none'?'nosync':'claude'}});
+  const n=g=>items.filter(x=>x.grp===g).length;
+  const chip=(c,t)=>`<span class="badge ${c}" style="margin-right:6px">${t}</span>`;
+  $('shiftSum').innerHTML=`<div style="margin-bottom:10px">${chip('b-green','✅ 已收尾 '+n('done'))}${chip('b-orange','🛠 待 Claude 收尾 '+n('claude'))}${chip('b-gray','⏳ 等 Hash '+n('wait'))}${n('nosync')?chip('b-gray','后台未同步 '+n('nosync')):''}</div>`
+   +(n('claude')?`<div class="hint" style="margin-bottom:8px">有 Hash 但后台还没登记完：出U 行对 Claude 说「出U」，入金行说「充U」。</div>`:'');
+  const ord={claude:0,nosync:1,wait:2,done:3};
+  items.sort((a,b)=>ord[a.grp]-ord[b.grp]||a.r.kind.localeCompare(b.r.kind)||a.r.row-b.r.row);
+  body.innerHTML=`<div class="pr-table-wrap"><table class="tpl-table"><thead><tr><th>后台</th><th>行</th><th>方向</th><th>商户</th><th>币种</th><th>金额</th><th>Hash</th></tr></thead><tbody>${items.map(({r,p})=>`<tr><td><span class="badge ${cls[p.back]||'b-gray'}">${esc(p.backTxt)}</span></td><td>${r.row}</td><td>${r.kind==='out'?'出U':'充U'}</td><td>${esc(r.merchant)}</td><td>${esc(r.currency)}</td><td>${esc(r.amountText)}</td><td>${r.hash?esc(String(r.hash).slice(0,10))+'…':'—'}</td></tr>`).join('')}</tbody></table></div>`;
+ }
+ const others={};rows.filter(r=>!(me&&L(r.owner)===L(me))).forEach(r=>{const k=String(r.owner||'').trim()||'（未填专员）';others[k]=(others[k]||0)+1});
+ const ks=Object.keys(others);
+ $('shiftOthers').innerHTML=ks.length?ks.map(k=>`<span class="badge b-gray" style="margin:0 6px 6px 0">${esc(k)} ${others[k]} 行</span>`).join('')+'<div class="hint" style="margin-top:6px">别人的行由各自收尾，这里只列数量。</div>':'<div class="hint">无</div>';
+}
+$('shiftMe').addEventListener('change',e=>{try{localStorage.setItem('fiat_team_me',e.target.value.trim())}catch(err){}renderShift()});
+$('shiftCmds').addEventListener('click',async e=>{const b=e.target.closest('[data-shift-cmd]');if(!b)return;try{await navigator.clipboard.writeText(b.dataset.shiftCmd);toast('已复制：'+b.dataset.shiftCmd)}catch(err){toast('复制失败，请手动输入')}});
+$('shiftExport').onclick=()=>$('exportFlow').click();
+$('shiftImport').onclick=()=>$('importFlowBtn').click();
+document.querySelectorAll('.nav-btn[data-page="shift"]').forEach(b=>b.addEventListener('click',()=>{try{renderShift()}catch(e){}}));
+
+function renderAllTpl(){try{renderShift()}catch(e){};renderStatus();renderList();renderErc();renderSyncBar();renderLogs()}
 // ---------- 顶部同步状态（每页显示；超过 2 小时变橘色）----------
 function srcLive(k){const x=(window.FOPS_SRC||{})[k];try{return x&&x.win&&!x.win.closed&&Date.now()-x.at<70000?x:null}catch(e){return null}}
 function renderSyncBar(){
