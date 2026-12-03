@@ -230,7 +230,11 @@ details.fallback summary{cursor:pointer;color:var(--muted);font-size:13px}
 <div class="card" style="margin-bottom:16px"><div class="section-title"><h3>我的今天</h3><span class="hint" id="shiftSrc"></span></div><div id="shiftSum"></div><div id="shiftBody"></div></div>
 <div class="card" style="margin-bottom:16px"><div class="section-title"><h3>其他人今天</h3></div><div id="shiftOthers"></div></div>
 <div class="card"><div class="section-title"><h3>交接</h3></div>
- <p class="hint" style="margin:0 0 10px">「已复制」标记只存在自己的浏览器。中途换班：交班的人按「汇出」，把档案给接班的人「汇入」。</p>
+ <div class="hint" style="margin:0 0 10px;line-height:1.7">
+  <b>用途：</b>中途换人值岗时，让接手的人知道哪些商户已经发过话术，避免重复发。<br>
+  <b>为什么要汇：</b>后台和表格大家按同步就有；但「已生成／已复制」标记、Hash 待补提醒、手续费记忆只存在各自的浏览器。<br>
+  <b>怎么做：</b>交班的人按「汇出交接档」→ 下载一个 .json 档 → 传给接班的人 → 接班的人按「汇入交接档」选那个档。会和他原本的资料合并，不会覆盖。<br>
+  不换班就不用管这个。</div>
  <div class="actions"><button class="btn" id="shiftExport">汇出交接档</button><button class="btn" id="shiftImport">汇入交接档</button></div></div>
 </section>
 
@@ -3787,6 +3791,22 @@ $('sheetToday').onclick=()=>{$('sheetDate').value=todayMD();renderList()};
 
 // ---------- 今日收尾（团队版）：只读，按表格「专员」＋今天日期，对照后台同步资料 ----------
 function shiftMe(){try{return localStorage.getItem('fiat_team_me')||''}catch(e){return ''}}
+const SHIFT_OPEN=new Set();
+function shiftItems(list,BI){
+ const items=list.map(r=>{const p=progress(r,BI);return {r,p,grp:p.done?'done':!p.hash?'wait':p.back==='none'?'nosync':'claude'}});
+ const ord={claude:0,nosync:1,wait:2,done:3};
+ items.sort((a,b)=>ord[a.grp]-ord[b.grp]||a.r.kind.localeCompare(b.r.kind)||a.r.row-b.r.row);
+ return items;
+}
+function shiftChips(items){
+ const n=g=>items.filter(x=>x.grp===g).length;
+ const chip=(c,t)=>`<span class="badge ${c}" style="margin-right:6px">${t}</span>`;
+ return chip('b-green','✅ 已收尾 '+n('done'))+(n('claude')?chip('b-orange','🛠 待收尾 '+n('claude')):'')+(n('wait')?chip('b-gray','⏳ 等 Hash '+n('wait')):'')+(n('nosync')?chip('b-gray','后台未同步 '+n('nosync')):'');
+}
+function shiftTable(items){
+ const cls={done:'b-green',todo:'b-orange',miss:'b-red',none:'b-gray'};
+ return `<div class="pr-table-wrap"><table class="tpl-table"><thead><tr><th>后台</th><th>行</th><th>方向</th><th>商户</th><th>币种</th><th>金额</th><th>Hash</th></tr></thead><tbody>${items.map(({r,p})=>`<tr><td><span class="badge ${cls[p.back]||'b-gray'}">${esc(p.backTxt)}</span></td><td>${r.row}</td><td>${r.kind==='out'?'出U':'充U'}</td><td>${esc(r.merchant)}</td><td>${esc(r.currency)}</td><td>${esc(r.amountText)}</td><td>${r.hash?esc(String(r.hash).slice(0,10))+'…':'—'}</td></tr>`).join('')}</tbody></table></div>`;
+}
 function renderShift(){
  const body=$('shiftBody');if(!body)return;
  const L=s=>String(s||'').trim().toLowerCase();
@@ -3802,20 +3822,21 @@ function renderShift(){
  else if(!T.sheet){$('shiftSum').innerHTML='';body.innerHTML='<div class="hint">还没有表格资料，按「⟳ 全部同步」。</div>'}
  else if(!mine.length){$('shiftSum').innerHTML='';body.innerHTML=`<div class="hint">表格今天（${esc(today)}）没有专员「${esc(me)}」的行。</div>`}
  else{
-  const cls={done:'b-green',todo:'b-orange',miss:'b-red',none:'b-gray'};
-  const items=mine.map(r=>{const p=progress(r,BI);return {r,p,grp:p.done?'done':!p.hash?'wait':p.back==='none'?'nosync':'claude'}});
-  const n=g=>items.filter(x=>x.grp===g).length;
-  const chip=(c,t)=>`<span class="badge ${c}" style="margin-right:6px">${t}</span>`;
-  $('shiftSum').innerHTML=`<div style="margin-bottom:10px">${chip('b-green','✅ 已收尾 '+n('done'))}${chip('b-orange','🛠 待 Claude 收尾 '+n('claude'))}${chip('b-gray','⏳ 等 Hash '+n('wait'))}${n('nosync')?chip('b-gray','后台未同步 '+n('nosync')):''}</div>`
-   +(n('claude')?`<div class="hint" style="margin-bottom:8px">有 Hash 但后台还没登记完：出U 行对 Claude 说「出U」，入金行说「充U」。</div>`:'');
-  const ord={claude:0,nosync:1,wait:2,done:3};
-  items.sort((a,b)=>ord[a.grp]-ord[b.grp]||a.r.kind.localeCompare(b.r.kind)||a.r.row-b.r.row);
-  body.innerHTML=`<div class="pr-table-wrap"><table class="tpl-table"><thead><tr><th>后台</th><th>行</th><th>方向</th><th>商户</th><th>币种</th><th>金额</th><th>Hash</th></tr></thead><tbody>${items.map(({r,p})=>`<tr><td><span class="badge ${cls[p.back]||'b-gray'}">${esc(p.backTxt)}</span></td><td>${r.row}</td><td>${r.kind==='out'?'出U':'充U'}</td><td>${esc(r.merchant)}</td><td>${esc(r.currency)}</td><td>${esc(r.amountText)}</td><td>${r.hash?esc(String(r.hash).slice(0,10))+'…':'—'}</td></tr>`).join('')}</tbody></table></div>`;
+  const items=shiftItems(mine,BI);
+  $('shiftSum').innerHTML=`<div style="margin-bottom:10px">${shiftChips(items)}</div>`+(items.some(x=>x.grp==='claude')?`<div class="hint" style="margin-bottom:8px">有 Hash 但后台还没登记完：出U 行对 Claude 说「出U」，入金行说「充U」。</div>`:'');
+  body.innerHTML=shiftTable(items);
  }
- const others={};rows.filter(r=>!(me&&L(r.owner)===L(me))).forEach(r=>{const k=String(r.owner||'').trim()||'（未填专员）';others[k]=(others[k]||0)+1});
- const ks=Object.keys(others);
- $('shiftOthers').innerHTML=ks.length?ks.map(k=>`<span class="badge b-gray" style="margin:0 6px 6px 0">${esc(k)} ${others[k]} 行</span>`).join('')+'<div class="hint" style="margin-top:6px">别人的行由各自收尾，这里只列数量。</div>':'<div class="hint">无</div>';
+ const groups={};rows.filter(r=>!(me&&L(r.owner)===L(me))).forEach(r=>{const k=String(r.owner||'').trim()||'（未填专员）';(groups[k]=groups[k]||[]).push(r)});
+ const ks=Object.keys(groups).sort();
+ $('shiftOthers').innerHTML=ks.length?ks.map(k=>{
+  const items=shiftItems(groups[k],BI),named=k!=='（未填专员）';
+  const need=items.filter(x=>x.grp==='claude');
+  const help=named&&need.length?`<div class="actions" style="margin:8px 0;flex-wrap:wrap"><span class="hint" style="align-self:center">请 Claude 帮忙收尾：</span>${need.some(x=>x.r.kind==='out')?`<button class="btn" data-shift-cmd="帮 ${esc(k)} 出U">帮 ${esc(k)} 出U</button>`:''}${need.some(x=>x.r.kind==='in')?`<button class="btn" data-shift-cmd="帮 ${esc(k)} 充U">帮 ${esc(k)} 充U</button>`:''}</div>`:'';
+  return `<details data-owner="${esc(k)}" ${SHIFT_OPEN.has(k)?'open':''} style="border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin-bottom:8px"><summary style="cursor:pointer"><b>${esc(k)}</b>　${items.length} 行　${shiftChips(items)}</summary>${help}${shiftTable(items)}</details>`;
+ }).join('')+'<div class="hint" style="margin-top:6px">点名字展开。按「帮 X 出U／充U」复制指令贴给 Claude：只处理 X 今天的行，后台以你登录的帐号写入。</div>':'<div class="hint">无</div>';
 }
+$('shiftOthers').addEventListener('toggle',e=>{const d=e.target;if(!d.dataset||!d.dataset.owner)return;d.open?SHIFT_OPEN.add(d.dataset.owner):SHIFT_OPEN.delete(d.dataset.owner)},true);
+$('shiftOthers').addEventListener('click',async e=>{const b=e.target.closest('[data-shift-cmd]');if(!b)return;try{await navigator.clipboard.writeText(b.dataset.shiftCmd);toast('已复制：'+b.dataset.shiftCmd)}catch(err){toast('复制失败，请手动输入')}});
 $('shiftMe').addEventListener('change',e=>{try{localStorage.setItem('fiat_team_me',e.target.value.trim())}catch(err){}renderShift()});
 $('shiftCmds').addEventListener('click',async e=>{const b=e.target.closest('[data-shift-cmd]');if(!b)return;try{await navigator.clipboard.writeText(b.dataset.shiftCmd);toast('已复制：'+b.dataset.shiftCmd)}catch(err){toast('复制失败，请手动输入')}});
 $('shiftExport').onclick=()=>$('exportFlow').click();
