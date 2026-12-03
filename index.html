@@ -227,6 +227,14 @@ details.fallback summary{cursor:pointer;color:var(--muted);font-size:13px}
  <div class="section-title" style="margin-top:14px"><h3 style="font-size:14px">给 Claude 的指令 <span class="pr-muted" style="font-weight:400">（按一下复制，贴到 Claude Code）</span></h3></div>
  <div class="actions" id="shiftCmds" style="flex-wrap:wrap"></div>
 </div>
+<div class="card" style="margin-bottom:16px"><div class="section-title"><h3>自动收尾</h3><span class="hint">需要 Fiat Team 扩展，并在同一个 Chrome 登录后台与表格</span></div>
+ <div class="hint" style="margin:0 0 10px;line-height:1.7">按钮只处理上面「专员」今天的行；资料齐全、链上与验算全部通过才写进后台，需要判断的行会列出来交给 Claude。充U 会在后台分页停在 Google 2FA，由你自己输入。</div>
+ <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:10px">
+  <button class="btn primary" id="autoOut">出U 自动填写</button><button class="btn primary" id="autoCharge">充U 自动填写</button>
+  <div class="field" style="margin:0"><label>财务对象（草稿结尾 @）</label><input id="autoTo" type="text" placeholder="例如 Elsa" style="width:140px"></div>
+  <button class="btn" id="autoReport">回报财务</button>
+ </div>
+ <div id="autoLog"></div><div id="autoReportBox"></div></div>
 <div class="card" style="margin-bottom:16px"><div class="section-title"><h3>我的今天</h3><span class="hint" id="shiftSrc"></span></div><div id="shiftSum"></div><div id="shiftBody"></div></div>
 <div class="card" style="margin-bottom:16px"><div class="section-title"><h3>其他人今天</h3></div><div id="shiftOthers"></div></div>
 <div class="card"><div class="section-title"><h3>交接</h3></div>
@@ -273,11 +281,9 @@ details.fallback summary{cursor:pointer;color:var(--muted);font-size:13px}
   <div hidden><div id="sheetOutMeta"></div><button id="copyAllMerchant"></button><button id="copyAllFinance"></button><button id="clearOutputs"></button><div id="sheetOutputs"></div></div>
 
   <!-- D. 异常与待处理 -->
-  <div class="grid two" style="margin-top:16px">
-    <div class="card"><div class="section-title"><h3>异常与待处理（今日）</h3></div><div id="flowIssues"></div>
-      <div class="section-title" style="margin-top:14px"><h3 style="font-size:14px">Hash 待补</h3></div><div id="ercReminders"></div></div>
-    <div class="card"><div class="section-title"><h3>操作纪录</h3><div class="actions"><select id="logFilter" style="width:auto;padding:6px 8px"><option value="all">全部</option><option value="error">只看错误／警告</option></select><button class="btn" id="exportFlow">汇出</button><button class="btn" id="importFlowBtn">汇入</button><input type="file" id="importFlow" accept=".json" hidden></div></div><div id="tplLogs" class="tpl-logs"></div></div>
-  </div>
+  <div class="card" style="margin-top:16px"><div class="section-title"><h3>异常与待处理</h3><button class="fee-ref" style="display:inline" onclick="const b=document.getElementById('logBox');b.hidden=!b.hidden">操作纪录</button></div><div id="flowIssues"></div>
+      <div class="section-title" style="margin-top:14px"><h3 style="font-size:14px">Hash 待补 <span class="pr-muted" style="font-weight:400">（2026/12 起）</span></h3></div><div id="ercReminders"></div>
+      <div id="logBox" hidden style="margin-top:14px;border-top:1px solid var(--line,#e5e7eb);padding-top:10px"><div class="section-title"><h3 style="font-size:14px">操作纪录</h3><div class="actions"><select id="logFilter" style="width:auto;padding:6px 8px"><option value="all">全部</option><option value="error">只看错误／警告</option></select><button class="btn" id="exportFlow">汇出</button><button class="btn" id="importFlowBtn">汇入</button><input type="file" id="importFlow" accept=".json" hidden></div></div><div id="tplLogs" class="tpl-logs"></div></div></div>
 </section>
 
 
@@ -3172,7 +3178,7 @@ function renderList(){
  SCOPE=scopeRows();
  const counts={todo:0,bad:0,gen:0,copied:0,done:0,changed:0};
  const withStatus=SCOPE.map(r=>{const s=statusOf(r,BI);counts[s]++;return [r,s]});
- const hashPending=Object.values(T.erc).filter(v=>v.status==='pending'||v.status==='notified').length;
+ const hashPending=Object.values(T.erc).filter(v=>(v.status==='pending'||v.status==='notified')&&hashFrom(v.date)).length;
  // 顶部大字提醒
  const need=[counts.changed&&`<b class="red">${counts.changed}</b> 笔资料已变更 ⚠`,counts.bad&&`<b class="red">${counts.bad}</b> 笔资料不完整`,counts.todo&&`<b class="orange">${counts.todo}</b> 笔待生成`,counts.gen&&`<b class="orange">${counts.gen}</b> 笔已生成未复制`,counts.copied&&`<b class="blue">${counts.copied}</b> 笔已复制等后台`,hashPending&&`<b class="orange">${hashPending}</b> 笔 Hash 待补`].filter(Boolean);
  $('flowBanner').innerHTML=!T.sheet?'':need.length?`还有：${need.join('　·　')}`:'<span class="green">✓ 这个范围的都处理完了</span>';
@@ -3526,9 +3532,11 @@ function updateErc(){
   else if(T.erc[k]&&T.erc[k].status!=='done'){T.erc[k].status='done';T.erc[k].doneAt=Date.now()}
  });
 }
+// Hash 待补只看 2026/12 以后（之前的旧帐不提醒，2026-12-03）
+function hashFrom(md){return (mdToISO(md)||'')>='2026-12-01'}
 function renderErc(){
- const items=Object.entries(T.erc).filter(([,v])=>(v.status==='pending'||v.status==='notified')&&within15(v.date)&&Number(v.row)>cutoffRow('out'));
- const topups=T.sheet?.tabs?.in?.ok?T.sheet.tabs.in.rows.filter(r=>isRecent(r)&&!/[a-f0-9]{64}/i.test(String(r.hash||''))&&!check(r,rowState(r)).miss.length):[];
+ const items=Object.entries(T.erc).filter(([,v])=>(v.status==='pending'||v.status==='notified')&&hashFrom(v.date)&&within15(v.date)&&Number(v.row)>cutoffRow('out'));
+ const topups=T.sheet?.tabs?.in?.ok?T.sheet.tabs.in.rows.filter(r=>hashFrom(r.date)&&isRecent(r)&&!/[a-f0-9]{64}/i.test(String(r.hash||''))&&!check(r,rowState(r)).miss.length):[];
  const topHtml=topups.map(r=>`<div class="tpl-erc-item"><div><b>充值 · ${esc(r.merchant)} ${esc(r.currency)} ${esc(r.amountText)} U（${esc(r.dateRaw||r.date)}，第 ${esc(r.row)} 行）</b><div class="pr-muted">等财务打款，HASH 未填</div></div></div>`).join('');
  $('ercReminders').innerHTML=(items.length||topups.length)?topHtml+items.map(([k,v])=>`<div class="tpl-erc-item"><div><b>${esc(v.label)}</b><div class="pr-muted">${v.status==='notified'?'已提醒 '+tm(v.notifiedAt):'发现于 '+tm(v.first)}</div></div><div class="actions">${v.status==='pending'?`<button class="btn" data-erc="notified" data-key="${esc(k)}">标记已提醒</button>`:''}<button class="btn" data-erc="ignored" data-key="${esc(k)}">忽略</button></div></div>`).join(''):'<div class="hint">无</div>';
 }
@@ -3842,6 +3850,79 @@ $('shiftCmds').addEventListener('click',async e=>{const b=e.target.closest('[dat
 $('shiftExport').onclick=()=>$('exportFlow').click();
 $('shiftImport').onclick=()=>$('importFlowBtn').click();
 document.querySelectorAll('.nav-btn[data-page="shift"]').forEach(b=>b.addEventListener('click',()=>{try{renderShift()}catch(e){}}));
+// ---------- 自动收尾：出U／充U 自动填写、回报财务（经 Fiat Team 扩展，在后台分页执行 FiatA）----------
+let AUTO_BUSY=false;
+try{$('autoTo').value=localStorage.getItem('fiat_team_to')||''}catch(e){}
+$('autoTo').addEventListener('change',e=>{try{localStorage.setItem('fiat_team_to',e.target.value.trim())}catch(err){}});
+const AUTO_LBL={ok:['b-green','✅ 已写入'],done:['b-gray','↩ 已登记'],wait:['b-gray','⏳ 等待'],claude:['b-orange','⚠ 交给 Claude'],fail:['b-red','✖ 没写成'],ready:['b-blue','… 写入中'],twofa:['b-blue','🔐 等你输入 2FA']};
+function autoBusy(on){AUTO_BUSY=on;['autoOut','autoCharge','autoReport'].forEach(k=>$(k).disabled=on)}
+function autoRender(title,items,msg,cmd){
+ const rows=items.map(it=>{const [c,t]=AUTO_LBL[it.st||it.status]||['b-gray',it.status];return `<tr><td><span class="badge ${c}">${t}</span></td><td>${it.row}</td><td>${esc(it.merchant)}</td><td>${esc(it.cur)}</td><td>${esc(it.U)}</td><td style="white-space:normal">${esc(it.msg||it.why||'')}</td></tr>`}).join('');
+ const nClaude=items.filter(it=>(it.st||it.status)==='claude'||it.st==='fail').length;
+ $('autoLog').innerHTML=`<div class="section-title" style="margin-top:6px"><h3 style="font-size:14px">${esc(title)}</h3><span class="hint">${esc(msg||'')}</span></div>`
+  +(items.length?`<div class="pr-table-wrap"><table class="tpl-table"><thead><tr><th>结果</th><th>行</th><th>商户</th><th>币种</th><th>U</th><th>说明</th></tr></thead><tbody>${rows}</tbody></table></div>`:'')
+  +(nClaude&&cmd?`<div class="actions" style="margin-top:8px"><span class="hint" style="align-self:center">${nClaude} 行需要判断：</span><button class="btn" data-shift-cmd="${esc(cmd)}">复制「${esc(cmd)}」给 Claude</button></div>`:'');
+}
+$('autoLog').addEventListener('click',async e=>{const b=e.target.closest('[data-shift-cmd]');if(!b)return;try{await navigator.clipboard.writeText(b.dataset.shiftCmd);toast('已复制：'+b.dataset.shiftCmd)}catch(err){toast('复制失败')}});
+async function autoRun(kind){
+ if(AUTO_BUSY)return;const me=shiftMe();if(!me){toast('先填专员');$('shiftMe').focus();return}
+ if(!extReady()){toast('没有连上 Fiat Team 扩展');return}
+ const title=kind==='out'?'出U 自动填写':'充U 自动填写',path=kind==='out'?'/payments/payout_record':'/auto_charge',cmd=kind==='out'?'出U':'充U';
+ autoBusy(true);$('autoReportBox').innerHTML='';let items=[];
+ const say=m=>autoRender(title,items,m,cmd);
+ try{
+  say('读表格「'+(kind==='out'?'TRC出金':'TRC入金')+'」…');
+  const s=await extReq('run',{op:'sheet',kind:kind==='out'?'trcOut':'in',name:me});
+  if(!s.rows.length){say(`表格「${s.tab||''}」今天没有专员「${me}」的行`);return}
+  say('查今天 XE 汇率…');const rates=await extReq('run',{op:'xe'});
+  say(`核对 ${s.rows.length} 行（链上查询每笔约 1–2 秒）…`);
+  const plan=await extReq('run',{op:'backend',path,call:kind==='out'?'planOut':'planCharge',args:{rows:s.rows,rates}});
+  items=plan.items;items.sort((a,b)=>({ready:0,claude:1,wait:2,done:3}[a.status]-{ready:0,claude:1,wait:2,done:3}[b.status]));
+  const todo=items.filter(it=>it.status==='ready');
+  for(const [i,it] of todo.entries()){
+   say(`写入 ${i+1}/${todo.length}：${it.merchant} ${it.cur}…`);
+   if(kind==='out'){
+    try{const r=await extReq('run',{op:'backend',path,call:'writeOut',args:it.write});
+     if(r.ok){it.st='ok';it.msg='Payout Record '+(r.id||it.write.id)}else{it.st='fail';it.msg=r.err||(r.diff||[]).join('；')||'没写成'}}
+    catch(e){it.st='fail';it.msg=e.message}
+   }else{
+    try{const r=await extReq('run',{op:'backend',path,call:'writeCharge',args:it.write,focus:true});
+     if(!r.ok||r.status!=='WAIT_2FA'){it.st='fail';it.msg=r.err||(r.diff||[]).join('；')||'没写成';continue}
+     it.st='twofa';it.msg='请到后台分页的弹窗输入 Google 2FA';say(`${it.merchant} ${it.cur}：等你在后台输入 2FA…`);
+     const hash=it.write.fields.HashID,t0=Date.now();let closed=0;
+     while(true){
+      await new Promise(r=>setTimeout(r,3000));
+      const c=await extReq('run',{op:'backend',path,call:'checkCharge',args:{hash}});
+      if(c.found){it.st='ok';it.msg='Auto Charge '+(c.id||'')+' '+(c.status||'');break}
+      if(!c.modalOpen&&++closed>=3){it.st='fail';it.msg='2FA 视窗关了，但查不到这笔记录';break}
+      if(Date.now()-t0>5*60e3){it.st='fail';it.msg='等 2FA 超过 5 分钟，已停止；请到后台确认这笔';break}
+     }
+    }catch(e){it.st='fail';it.msg=e.message}
+   }
+   say('');
+  }
+  const ok=items.filter(it=>it.st==='ok').length;
+  say(`完成：写入 ${ok} 笔。按「⟳ 全部同步」更新「我的今天」的状态。`);
+ }catch(e){say('停止：'+e.message)}
+ finally{try{await extReq('run',{op:'close'})}catch(e){}autoBusy(false)}
+}
+$('autoOut').onclick=()=>autoRun('out');
+$('autoCharge').onclick=()=>autoRun('charge');
+$('autoReport').onclick=async()=>{
+ if(AUTO_BUSY)return;if(!extReady()){toast('没有连上 Fiat Team 扩展');return}
+ const to=$('autoTo').value.trim();autoBusy(true);
+ $('autoReportBox').innerHTML='<div class="hint">产生草稿中（会查每笔的链上金额）…</div>';
+ try{
+  const r=await extReq('run',{op:'backend',path:'/payments/payout_record',call:'report',args:{to}});
+  const list=r.rows.length?`<div class="pr-table-wrap"><table class="tpl-table"><thead><tr><th>编号</th><th>Provider</th><th>币种</th><th>U</th></tr></thead><tbody>${r.rows.map(x=>`<tr><td>${esc(x.id)}</td><td>${esc(x.provider)}</td><td>${esc(x.currency)}</td><td>${esc(x.U)}</td></tr>`).join('')}</tbody></table></div>`:'';
+  const mis=(r.mismatch||[]).length?`<div class="hint" style="margin-top:8px;color:#b45309">待核对（没放进草稿）：${r.mismatch.map(m=>esc(m.id+' '+m.provider+'：'+m.issues.join('；'))).join('<br>')}</div>`:'';
+  const pend=(r.pending||[]).length?`<div class="hint" style="margin-top:4px">后台还有 ${r.pending.length} 笔 System 记录未补填：${r.pending.map(p=>esc(p.id+'（'+p.u+' U，'+p.time+'）')).join('、')}</div>`:'';
+  $('autoReportBox').innerHTML=`<div class="section-title" style="margin-top:10px"><h3 style="font-size:14px">回报财务草稿</h3><span class="hint">${esc(r.account)} 今天出U ${r.count} 笔，合计 ${r.totalU} U${to?'':'（没填财务对象，结尾不会 @）'}</span></div>`
+   +(r.count?list+`<div class="output" id="autoDraft" style="white-space:pre-wrap;margin-top:10px">${esc(r.text)}</div><div class="actions" style="margin-top:8px"><button class="btn primary" id="autoDraftCopy">复制草稿</button><span class="hint" style="align-self:center">只产生草稿，不会发送；自己确认后再发。</span></div>`:`<div class="hint">今天没有 ${esc(r.account)} 填写的出U 纪录。</div>`)+mis+pend;
+  const cb=$('autoDraftCopy');if(cb)cb.onclick=async()=>{try{await navigator.clipboard.writeText(r.text);toast('已复制草稿')}catch(e){toast('复制失败')}};
+ }catch(e){$('autoReportBox').innerHTML=`<div class="hint" style="color:#b91c1c">没产生成：${esc(e.message)}</div>`}
+ finally{try{await extReq('run',{op:'close'})}catch(e){}autoBusy(false)}
+};
 
 function renderAllTpl(){try{renderShift()}catch(e){};renderStatus();renderList();renderErc();renderSyncBar();renderLogs()}
 // ---------- 顶部同步状态（每页显示；超过 2 小时变橘色）----------
